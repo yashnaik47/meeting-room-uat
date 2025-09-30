@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Meeting Room Booking Timeline</title>
+  <style>
+    body{
+      font-family: Inter, system-ui, sans-serif;
+      margin:0;padding:20px;background:#f9fafb;color:#111827;
+      display:flex;flex-direction:column;gap:20px;align-items:center;
+    }
+    h1{margin:0;font-size:20px}
+    .controls{
+      display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:center;
+    }
+    input,button{
+      padding:8px 10px;font-size:14px;border-radius:6px;border:1px solid #d1d5db;
+    }
+    .btn-clear{
+      background:#e11d48;color:white;border:none;cursor:pointer;font-weight:600;
+    }
+    .btn-clear:hover{background:#b91c1c}
+
+    .timeline{
+      display:flex;flex-direction:column;gap:18px;width:100%;max-width:1100px;
+    }
+    .roomRow{
+      display:flex;align-items:center;gap:10px;
+    }
+    .roomLabel{
+      width:140px;font-weight:600;font-size:14px;color:#111827;
+    }
+    .slots{
+      display:grid;flex:1;
+      grid-template-columns: repeat(20,1fr); /* 10 hours * 2 slots/hour = 20 slots */
+      gap:2px;
+    }
+    .slot{
+      height:38px;border-radius:4px;display:flex;align-items:center;justify-content:center;
+      font-size:11px;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+      border:1px solid #e5e7eb;
+    }
+    .available{background:#f3f4f6;color:#6b7280;}
+    .booked{background:#0b69ff;color:white;font-weight:500;}
+    .booked.self{background:#059669;} /* Green if booked by current user */
+    .disabled{background:#e5e7eb;color:#9ca3af;cursor:not-allowed;}
+
+    .timeLabels{
+      display:grid;grid-template-columns: repeat(20,1fr);gap:2px;
+      font-size:10px;color:#374151;margin-left:150px;
+    }
+    .timeLabels div{text-align:center;}
+  </style>
+</head>
+<body>
+  <h1>Meeting Room Booking Timeline</h1>
+
+  <div class="controls">
+    <input id="userName" placeholder="Enter your name" />
+    <input type="date" id="datePicker" />
+    <button class="btn-clear" id="clearAll">Clear All Bookings (for this date)</button>
+  </div>
+
+  <div class="timeLabels" id="timeLabels"></div>
+  <div class="timeline" id="timeline"></div>
+
+<script>
+(() => {
+  const ROOMS = ["Innovation","Transformation","Huddle Room","Boardroom","Lounge Area"];
+  const START_HOUR = 9, END_HOUR = 19, INTERVAL = 30; // 9 AM to 7 PM, 30-min slots
+  const STORAGE_KEY = "meetingRoomBookings_timeline";
+
+  function generateSlots() {
+    const slots=[];
+    for(let h=START_HOUR; h<END_HOUR; h++){
+      slots.push({label:`${formatHour(h)}:00`});
+      slots.push({label:`${formatHour(h)}:30`});
+    }
+    return slots;
+  }
+  function formatHour(h){ let t=h%12||12; let p=h<12?"AM":"PM"; return t+p;}
+  const SLOTS = generateSlots();
+
+  function loadBookings(dateKey){
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if(!raw) return initBookings(dateKey);
+    const data=JSON.parse(raw);
+    if(!data[dateKey]) data[dateKey]=initTemplate();
+    return data;
+  }
+  function initTemplate(){
+    const obj={};
+    ROOMS.forEach(r=>obj[r]=Array(SLOTS.length).fill(null));
+    return obj;
+  }
+  function initBookings(dateKey){
+    const base={};
+    base[dateKey]=initTemplate();
+    localStorage.setItem(STORAGE_KEY,JSON.stringify(base));
+    return base;
+  }
+  function save(data){localStorage.setItem(STORAGE_KEY,JSON.stringify(data));}
+
+  const timeline=document.getElementById("timeline");
+  const userInput=document.getElementById("userName");
+  const datePicker=document.getElementById("datePicker");
+  const clearBtn=document.getElementById("clearAll");
+
+  // set date picker to today
+  const todayStr=new Date().toISOString().split("T")[0];
+  datePicker.value=todayStr;
+
+  let currentDateKey=todayStr;
+  let data=loadBookings(currentDateKey);
+
+  function render(){
+    timeline.innerHTML="";
+    renderTimeLabels();
+    ROOMS.forEach(room=>{
+      const row=document.createElement("div");row.className="roomRow";
+      const label=document.createElement("div");label.className="roomLabel";label.textContent=room;
+      row.appendChild(label);
+
+      const slotsWrap=document.createElement("div");slotsWrap.className="slots";
+      data[currentDateKey][room].forEach((bookedBy,idx)=>{
+        const slot=document.createElement("div");
+        slot.className="slot";
+        if(!bookedBy){
+          slot.classList.add("available");
+          slot.textContent="Available";
+          slot.onclick=()=>bookSlot(room,idx);
+        }else{
+          const currentUser=userInput.value.trim();
+          if(bookedBy===currentUser){
+            slot.classList.add("booked","self");
+            slot.textContent="You";
+            slot.onclick=()=>cancelSlot(room,idx);
+          }else{
+            slot.classList.add("booked");
+            slot.textContent=bookedBy;
+            slot.onclick=null;
+          }
+        }
+        slotsWrap.appendChild(slot);
+      });
+      row.appendChild(slotsWrap);
+      timeline.appendChild(row);
+    });
+  }
+
+  function renderTimeLabels(){
+    const labels=document.getElementById("timeLabels");
+    labels.innerHTML="";
+    SLOTS.forEach((s,idx)=>{
+      const div=document.createElement("div");
+      // show label every hour only
+      if(idx%2===0) div.textContent=s.label;
+      labels.appendChild(div);
+    });
+  }
+
+  function bookSlot(room,idx){
+    const user=userInput.value.trim();
+    if(!user){alert("Enter your name first");userInput.focus();return;}
+    if(data[currentDateKey][room][idx]) return;
+    if(!confirm(`Book ${room} at ${SLOTS[idx].label} for ${user}?`)) return;
+    data[currentDateKey][room][idx]=user;
+    save(data);render();
+  }
+
+  function cancelSlot(room,idx){
+    const user=userInput.value.trim();
+    if(data[currentDateKey][room][idx]!==user){alert("You can only cancel your own bookings.");return;}
+    if(!confirm(`Cancel your booking in ${room} at ${SLOTS[idx].label}?`)) return;
+    data[currentDateKey][room][idx]=null;
+    save(data);render();
+  }
+
+  datePicker.addEventListener("change",()=>{
+    currentDateKey=datePicker.value;
+    if(!data[currentDateKey]){data[currentDateKey]=initTemplate();}
+    render();
+  });
+
+  clearBtn.addEventListener("click",()=>{
+    if(confirm(`Clear all bookings for ${currentDateKey}?`)){
+      data[currentDateKey]=initTemplate();
+      save(data);render();
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
